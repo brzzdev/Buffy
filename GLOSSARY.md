@@ -14,7 +14,7 @@ _Avoid_: Mapping, shortcut, rule
 
 **Three-Finger Click**:
 The **Input** of physically pressing a trackpad with three fingers down. A tap is not a click.
-_Avoid_: Three-finger tap, three-finger press
+_Avoid_: Three-finger press
 
 **Middle Click**:
 The click other apps receive as a mouse's middle button.
