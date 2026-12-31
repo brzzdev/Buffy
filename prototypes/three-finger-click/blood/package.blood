@@ -1,0 +1,26 @@
+Package {
+    name: "twin"
+    entry: "twin.main"
+    toolchain: "0.0.28"
+    deps: [Dep { name: "objc", source: .Blood, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "CFMachPortCreateRunLoopSource",
+            "CFRunLoop*",
+            "CGEvent*",
+            "NSEvent",
+            "allObjects",
+            "allTouches",
+            "clock_gettime_nsec_np",
+            "count",
+            "eventWithCGEvent:",
+            "getppid",
+            "kCF*",
+            "objectAtIndex:",
+            "phase",
+            "twin_*",
+            "type",
+        ]
+        macos: Link { frameworks: ["AppKit", "CoreFoundation", "CoreGraphics"] }
+    }
+}

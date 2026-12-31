@@ -1,0 +1,214 @@
+/// PROTOTYPE, throw away. Turns a Three-Finger Click into a Middle Click.
+/// The Swift twin in ../swift/main.swift does the same work in the same order.
+namespace twin
+
+@derive(Copy)
+@repr(transparent) pub struct CGEventRef { priv raw: u64 }
+@derive(Copy)
+@repr(transparent) pub struct CFRef { priv raw: u64 }
+/// An autoreleased Objective-C object, valid until the enclosing pool drains.
+@derive(Copy)
+@repr(transparent) pub struct Obj { priv raw: u64 }
+
+const LEFT_DOWN: u32 = 1
+const LEFT_UP: u32 = 2
+const OTHER_DOWN: u32 = 25
+const OTHER_UP: u32 = 26
+const GESTURE: u32 = 29
+const TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE
+const TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF
+
+const CLICK_MASK: u64 = 0x6
+const GESTURE_MASK: u64 = 0x2000_0000
+
+const HID_TAP: u32 = 0
+const HEAD_INSERT: u32 = 0
+const ACTIVE: u32 = 0
+const LISTEN_ONLY: u32 = 1
+
+const BUTTON_NUMBER_FIELD: u32 = 3
+const MIDDLE_BUTTON: i64 = 2
+const CLOCK_UPTIME_RAW: u32 = 8
+
+/// NSTouchPhase began, moved, and stationary.
+const DOWN_PHASES: u64 = 0x7
+const INDIRECT_TOUCH: i64 = 1
+
+@repr(C) pub struct TimerContext {
+    version: i64
+    info: u64
+    retain: u64
+    release: u64
+    describe: u64
+}
+
+pub extern service Cg {
+    fn tap_create(location: u32, place: u32, options: u32, mask: u64, callback: std.ffi.CFn<fn(u64, u32, Option<CGEventRef>, u64) -> Option<CGEventRef>>, state: u64) -> Option<CFRef> = "CGEventTapCreate"
+    fn tap_enable(tap: CFRef, enable: bool) = "CGEventTapEnable"
+    fn set_type(event: CGEventRef, kind: u32) = "CGEventSetType"
+    fn set_int(event: CGEventRef, field: u32, value: i64) = "CGEventSetIntegerValueField"
+    fn timestamp(event: CGEventRef) -> u64 = "CGEventGetTimestamp"
+    fn now_ns(clock: u32) -> u64 = "clock_gettime_nsec_np"
+    @c_symbol("twin_on_click")
+    fn click_callback() -> std.ffi.CFn<fn(u64, u32, Option<CGEventRef>, u64) -> Option<CGEventRef>>
+    @c_symbol("twin_on_gesture")
+    fn gesture_callback() -> std.ffi.CFn<fn(u64, u32, Option<CGEventRef>, u64) -> Option<CGEventRef>>
+}
+
+pub extern service Loop {
+    fn current() -> CFRef = "CFRunLoopGetCurrent"
+    fn run() = "CFRunLoopRun"
+    fn stop(loop_ref: CFRef) = "CFRunLoopStop"
+    fn port_source(allocator: Option<CFRef>, port: CFRef, order: i64) -> Option<CFRef> = "CFMachPortCreateRunLoopSource"
+    fn add_source(loop_ref: CFRef, source: CFRef, mode: CFRef) = "CFRunLoopAddSource"
+    fn timer_create(allocator: Option<CFRef>, first: f64, every: f64, flags: u64, order: i64, callback: std.ffi.CFn<fn(CFRef, u64)>, context: TimerContext) -> Option<CFRef> = "CFRunLoopTimerCreate"
+    fn add_timer(loop_ref: CFRef, timer: CFRef, mode: CFRef) = "CFRunLoopAddTimer"
+    fn parent() -> i32 = "getppid"
+    @c_symbol("kCFRunLoopCommonModes")
+    fn common_modes() -> std.ffi.Ptr<CFRef>
+    @c_symbol("twin_on_tick")
+    fn tick_callback() -> std.ffi.CFn<fn(CFRef, u64)>
+}
+
+pub extern service AppKit {
+    @objc_class("NSEvent") fn event_class() -> objc.ObjcClass
+    @objc("eventWithCGEvent:") fn from_cg(cls: objc.ObjcClass, event: CGEventRef) -> Option<Obj>
+    @objc("allTouches") fn touches(event: Obj) -> Option<Obj>
+    @objc("allObjects") fn objects(set: Obj) -> Option<Obj>
+    @objc("count") fn count(array: Obj) -> u64
+    @objc("objectAtIndex:") fn at(array: Obj, index: u64) -> Obj
+    @objc("phase") fn phase(touch: Obj) -> u64
+    @objc("type") fn kind(touch: Obj) -> i64
+}
+
+pub struct Twin {
+    pinned: bool
+    fingers: u64
+    holding: bool
+    gestures: u64
+    presses: u64
+    middles: u64
+    worst_ns: u64
+    ticks: u64
+    click_tap: Option<CFRef>
+    gesture_tap: Option<CFRef>
+}
+
+@c_fn("twin_on_gesture")
+pub fn on_gesture(proxy: u64, kind: u32, incoming: Option<CGEventRef>, state: u64) -> Option<CGEventRef> {
+    provide { AppKit, Cg, objc.Runtime, objc.DarwinAutoreleasePool, std.sys.SystemStdio } { count_fingers(kind, incoming, state) }
+}
+
+priv fn count_fingers(kind: u32, incoming: Option<CGEventRef>, state: u64) -> Option<CGEventRef> needs { AppKit, Cg, objc.AutoreleasePool, std.sys.Stdio } {
+    if kind == TAP_DISABLED_BY_TIMEOUT || kind == TAP_DISABLED_BY_USER_INPUT {
+        say("tap-disabled tap=gesture")
+        let own = std.hot.with_box<Twin, Option<CFRef>>(state) { t => t.gesture_tap }
+        if own is .Some(tap) { Cg.tap_enable(tap, true) }
+        return incoming
+    }
+    let .Some(event) = incoming else { return .None }
+    let seen: Option<u64> = objc.with_autorelease_pool() { fingers_down(event) }
+    std.hot.with_box_mut<Twin, ()>(state) { mut t =>
+        t.gestures += 1
+        if !t.pinned { if seen is .Some(n) { t.fingers = n } }
+    }
+    incoming
+}
+
+/// macOS sends touchless events between real ones, so an empty set says nothing about the fingers.
+priv fn fingers_down(raw: CGEventRef) -> Option<u64> needs { AppKit } {
+    let .Some(event) = AppKit.from_cg(AppKit.event_class(), raw) else { return .None }
+    let .Some(set) = AppKit.touches(event) else { return .None }
+    let .Some(touches) = AppKit.objects(set) else { return .None }
+    let total = AppKit.count(touches)
+    if total == 0 { return .None }
+    let down: u64 = 0
+    for i in 0..total {
+        let touch = AppKit.at(touches, i)
+        if AppKit.kind(touch) == INDIRECT_TOUCH && AppKit.phase(touch) & DOWN_PHASES != 0 { down += 1 }
+    }
+    .Some(down)
+}
+
+@c_fn("twin_on_click")
+pub fn on_click(proxy: u64, kind: u32, incoming: Option<CGEventRef>, state: u64) -> Option<CGEventRef> {
+    provide { Cg, std.sys.SystemStdio } { convert_click(kind, incoming, state) }
+}
+
+priv fn convert_click(kind: u32, incoming: Option<CGEventRef>, state: u64) -> Option<CGEventRef> needs { Cg, std.sys.Stdio } {
+    let entered = Cg.now_ns(CLOCK_UPTIME_RAW)
+    if kind == TAP_DISABLED_BY_TIMEOUT || kind == TAP_DISABLED_BY_USER_INPUT {
+        say("tap-disabled tap=click")
+        let own = std.hot.with_box<Twin, Option<CFRef>>(state) { t => t.click_tap }
+        if own is .Some(tap) { Cg.tap_enable(tap, true) }
+        return incoming
+    }
+    let .Some(event) = incoming else { return .None }
+    let is_down = kind == LEFT_DOWN
+    let (fingers, converts) = std.hot.with_box_mut<Twin, (u64, bool)>(state) { mut t =>
+        let converts = if is_down { t.fingers == 3 } else { t.holding }
+        t.holding = is_down && converts
+        if is_down { t.presses += 1 }
+        if is_down && converts { t.middles += 1 }
+        (t.fingers, converts)
+    }
+    if converts {
+        Cg.set_type(event, if is_down { OTHER_DOWN } else { OTHER_UP })
+        Cg.set_int(event, BUTTON_NUMBER_FIELD, MIDDLE_BUTTON)
+    }
+    let took = Cg.now_ns(CLOCK_UPTIME_RAW) - entered
+    std.hot.with_box_mut<Twin, ()>(state) { mut t => if took > t.worst_ns { t.worst_ns = took } }
+    if is_down {
+        let stamp = Cg.timestamp(event)
+        let age = if entered > stamp { entered - stamp } else { 0 }
+        say("press fingers=$fingers middle=$converts took_ns=$took age_ns=$age")
+    }
+    incoming
+}
+
+@c_fn("twin_on_tick")
+pub fn on_tick(timer: CFRef, state: u64) {
+    provide { Loop, std.sys.SystemStdio } { tick(state) }
+}
+
+priv fn tick(state: u64) needs { Loop, std.sys.Stdio } {
+    if Loop.parent() == 1 { Loop.stop(Loop.current()) }
+    let line = std.hot.with_box_mut<Twin, Option<str>>(state) { mut t =>
+        t.ticks += 1
+        if t.ticks % 60 == 0 {
+            .Some("stats gestures=${t.gestures} presses=${t.presses} middles=${t.middles} worst_ns=${t.worst_ns}")
+        } else { .None }
+    }
+    if line is .Some(text) { say(text) }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let pinned = std.sys.Env.arg(0) is .Some(_)
+    provide { std.Unsafe, Cg, Loop } {
+        let state = std.hot.box_new(Twin {
+            pinned, fingers: if pinned { 3 } else { 0 }, holding: false,
+            gestures: 0, presses: 0, middles: 0, worst_ns: 0, ticks: 0,
+            click_tap: .None, gesture_tap: .None,
+        })
+        // The tap created last runs first, and the click tap needs the count the gesture tap writes.
+        let .Some(click_tap) = Cg.tap_create(HID_TAP, HEAD_INSERT, ACTIVE, CLICK_MASK, Cg.click_callback(), state) else { say("refused"); return 3 }
+        let .Some(gesture_tap) = Cg.tap_create(HID_TAP, HEAD_INSERT, LISTEN_ONLY, GESTURE_MASK, Cg.gesture_callback(), state) else { say("refused"); return 3 }
+        std.hot.with_box_mut<Twin, ()>(state) { mut t =>
+            t.click_tap = .Some(click_tap)
+            t.gesture_tap = .Some(gesture_tap)
+        }
+        let modes = Loop.common_modes().read()
+        let .Some(click_source) = Loop.port_source(.None, click_tap, 0) else { return 4 }
+        let .Some(gesture_source) = Loop.port_source(.None, gesture_tap, 0) else { return 4 }
+        Loop.add_source(Loop.current(), click_source, modes)
+        Loop.add_source(Loop.current(), gesture_source, modes)
+        let context = TimerContext { version: 0, info: state, retain: 0, release: 0, describe: 0 }
+        let .Some(timer) = Loop.timer_create(.None, 0.0, 1.0, 0, 0, Loop.tick_callback(), context) else { return 4 }
+        Loop.add_timer(Loop.current(), timer, modes)
+        say("ready")
+        Loop.run()
+    }
+    0
+}
