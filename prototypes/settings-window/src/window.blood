@@ -1,0 +1,308 @@
+/// PROTOTYPE, throw away. Three layouts for the settings window, switched from the panel under it:
+/// A, one table. B, a sidebar with one Input at a time. C, one list with an "Alone" and a "⌘ Held" layer.
+namespace proto
+
+@derive(Copy)
+pub struct Cell { row: u64, held: bool, popup: Obj, recorder: Obj, lines_box: Obj, lines: Obj, stepper: Obj }
+
+/// `previous` comes back if recording is cancelled before any keys are typed.
+pub struct Recording { row: u64, held: bool, previous: Slot }
+
+@derive(Copy)
+pub struct Ctx { me: Obj, state: u64 }
+
+pub struct State {
+    rows: Vec<Row>
+    cells: Vec<Cell>
+    recording: Option<Recording>
+    variant: i64
+    window: Option<Obj>
+    panel: Option<Obj>
+    status: Option<Obj>
+    restore: Option<Obj>
+    table: Option<Obj>
+    details: Vec<Obj>
+    layer_control: Option<Obj>
+    layers: Vec<Obj>
+}
+
+pub const VARIANTS: [str; 3] = ["A  Table", "B  Sidebar", "C  Layers"]
+pub const SPEED_ROW: u64 = 8
+const POPUP_WIDTH: f64 = 200.0
+const CELL_WIDTH: f64 = 316.0
+const EQUAL_SPACING: i64 = 3
+
+pub fn State.new() -> State {
+    State {
+        rows: default_rows(), cells: [], recording: .None, variant: 0, window: .None, panel: .None, status: .None,
+        restore: .None, table: .None, details: [], layer_control: .None, layers: [],
+    }
+}
+
+pub fn say(ctx: Ctx, line: str) needs { Kit, std.sys.Stdio } {
+    std.sys.Stdio.eprintln(line)
+    let status = std.hot.with_box<State, Option<Obj>>(ctx.state) { s => s.status }
+    if status is .Some(field) { Kit.set_text(field, ns(line)) }
+}
+
+pub fn cell_tag(row: u64, held: bool) -> i64 { (row * 2).to_i64() + if held { 1 } else { 0 } }
+
+priv fn make_cell(ctx: Ctx, row: u64, held: bool) -> Obj needs { Kit, objc.Runtime } {
+    let (name, kind) = std.hot.with_box<State, (str, Kind)>(ctx.state) { s => (s.rows[row].name.clone(), s.rows[row].kind) }
+    let tag = cell_tag(row, held)
+    let spoken = if held { "$name, with ⌘ held" } else { name.clone() }
+
+    let popup = Kit.new(Kit.popup_class())
+    for c in choices(kind, held) {
+        Kit.add_popup_item(popup, ns(title(c, kind)))
+        Kit.set_tag(Kit.last_item(popup), c.tag())
+        if c == .SameAsAlone || c == .Nothing { Kit.add_item(Kit.menu(popup), Kit.separator_item(Kit.menu_item_class())) }
+    }
+    Kit.set_tag(popup, tag)
+    Kit.set_target(popup, ctx.me)
+    Kit.set_action(popup, objc.Runtime.sel_register(c"choiceChanged:"))
+    Kit.set_ax_label(popup, ns(spoken))
+    fix_width(popup, POPUP_WIDTH)
+
+    let recorder = Kit.button(Kit.button_class(), ns(""), ctx.me, objc.Runtime.sel_register(c"recordClicked:"))
+    Kit.set_tag(recorder, tag)
+    fix_width(recorder, 108.0)
+
+    let lines = label("")
+    let stepper = Kit.new(Kit.stepper_class())
+    Kit.set_min(stepper, 1.0)
+    Kit.set_max(stepper, 20.0)
+    Kit.set_tag(stepper, tag)
+    Kit.set_target(stepper, ctx.me)
+    Kit.set_action(stepper, objc.Runtime.sel_register(c"linesChanged:"))
+    Kit.set_ax_label(stepper, ns("Lines per step, $spoken"))
+    let lines_box = stack([lines, stepper], HORIZONTAL, 4.0)
+
+    std.hot.with_box_mut<State, ()>(ctx.state) { mut s =>
+        s.cells.push(Cell { row, held, popup, recorder, lines_box, lines, stepper })
+    }
+    let out = stack([popup, recorder, lines_box], HORIZONTAL, 8.0)
+    fix_width(out, CELL_WIDTH)
+    out
+}
+
+/// Every control follows the state, so a change never has to know which layout is showing.
+pub fn refresh(ctx: Ctx) needs { Kit, objc.Runtime } {
+    let cells = std.hot.with_box<State, Vec<Cell>>(ctx.state) { s => s.cells.clone() }
+    for cell in cells {
+        let (choice, shortcut, lines, recording) = std.hot.with_box<State, (Choice, str, i64, bool)>(ctx.state) { s =>
+            let slot = if cell.held { s.rows[cell.row].held.clone() } else { s.rows[cell.row].alone.clone() }
+            let recording = match s.recording { .Some(r) => r.row == cell.row && r.held == cell.held, .None => false }
+            (slot.choice, slot.shortcut.clone(), slot.lines, recording)
+        }
+        let _ = Kit.select_tag(cell.popup, choice.tag())
+        Kit.set_hidden(cell.recorder, choice != .Shortcut)
+        Kit.set_title(cell.recorder, ns(if recording { "Type keys…" } else { shortcut }))
+        Kit.set_hidden(cell.lines_box, !scrolls(choice))
+        Kit.set_text(cell.lines, ns(if lines == 1 { "1 line" } else { "$lines lines" }))
+        Kit.set_integer(cell.stepper, lines)
+    }
+    let (restore, table, changed) = std.hot.with_box<State, (Option<Obj>, Option<Obj>, bool)>(ctx.state) { s =>
+        (s.restore, s.table, differs(s.rows, default_rows()))
+    }
+    if restore is .Some(b) { Kit.set_enabled(b, changed) }
+    if table is .Some(t) {
+        let selected = Kit.selected_row(t)
+        Kit.reload(t)
+        if selected >= 0 { Kit.select_row(t, Kit.index_set(Kit.index_set_class(), selected.to_u64()), false) }
+    }
+}
+
+priv fn differs(a: [Row], b: [Row]) -> bool {
+    for i in 0..a.len() { if a[i].alone != b[i].alone || a[i].held != b[i].held { return true } }
+    false
+}
+
+/// As wide as `beside`, with a button at each end.
+priv fn with_footer(ctx: Ctx, move parts: Vec<Obj>, beside: Obj, spacing: f64) -> Obj needs { Kit, objc.Runtime } {
+    let restore = Kit.button(Kit.button_class(), ns("Restore Defaults"), ctx.me, objc.Runtime.sel_register(c"restoreClicked:"))
+    let quit = Kit.button(Kit.button_class(), ns("Quit Buffy"), ctx.me, objc.Runtime.sel_register(c"quitClicked:"))
+    std.hot.with_box_mut<State, ()>(ctx.state) { mut s => s.restore = .Some(restore) }
+    let footer = stack([restore, quit], HORIZONTAL, 8.0)
+    Kit.set_distribution(footer, EQUAL_SPACING)
+    parts.push(footer)
+    let out = padded(stack(parts, VERTICAL, spacing), 20.0)
+    Kit.set_active(Kit.equal_to_anchor(Kit.width_anchor(footer), Kit.width_anchor(beside)), true)
+    out
+}
+
+priv fn speed_slider() -> Obj needs { Kit } {
+    let out = Kit.new(Kit.slider_class())
+    Kit.set_max(out, 10.0)
+    Kit.set_integer(out, 5)
+    Kit.set_ax_label(out, ns("Cursor speed"))
+    fix_width(out, POPUP_WIDTH)
+    out
+}
+
+priv fn row_name(ctx: Ctx, row: u64) -> str { std.hot.with_box<State, str>(ctx.state) { s => s.rows[row].name.clone() } }
+
+/// Variant A: every Binding at once, "alone" beside "with ⌘ held".
+priv fn table_layout(ctx: Ctx) -> Obj needs { Kit, objc.Runtime } {
+    let g = grid()
+    let _ = Kit.add_row(g, array([heading("Trackpad")]))
+    let _ = Kit.add_row(g, array([label(row_name(ctx, 0)), make_cell(ctx, 0, false)]))
+    let mouse = Kit.add_row(g, array([heading("MX Master 4"), heading("Alone"), heading("With ⌘ Held")]))
+    Kit.set_top_padding(mouse, 14.0)
+    for row in 1..SPEED_ROW {
+        let _ = Kit.add_row(g, array([label(row_name(ctx, row)), make_cell(ctx, row, false), make_cell(ctx, row, true)]))
+    }
+    let _ = Kit.add_row(g, array([label("Cursor Speed"), speed_slider()]))
+    view_controller(with_footer(ctx, [g], g, 24.0))
+}
+
+/// Variant B: Inputs down the side with a summary each, and one Input's choices beside them.
+priv fn sidebar_layout(ctx: Ctx) -> Obj needs { Kit, objc.Runtime } {
+    let table = Kit.new(Kit.table_class())
+    Kit.add_column(table, Kit.new(Kit.column_class()))
+    Kit.set_header(table, .None)
+    Kit.set_table_style(table, 3)
+    Kit.set_row_height(table, 42.0)
+    Kit.set_data_source(table, ctx.me)
+    Kit.set_delegate(table, ctx.me)
+    let scroll = Kit.new(Kit.scroll_class())
+    Kit.set_document(scroll, table)
+    Kit.set_draws_background(scroll, false)
+
+    let details: Vec<Obj> = []
+    for row in 0..SPEED_ROW {
+        let parts: Vec<Obj> = [heading(row_name(ctx, row)), label("Alone"), make_cell(ctx, row, false)]
+        if row > 0 {
+            parts.push(label("With ⌘ Held"))
+            parts.push(make_cell(ctx, row, true))
+        }
+        let detail = stack(parts, VERTICAL, 8.0)
+        Kit.set_spacing_after(detail, 16.0, parts[0])
+        Kit.set_spacing_after(detail, 20.0, parts[2])
+        details.push(detail)
+    }
+    details.push(stack([heading("Cursor Speed"), speed_slider()], VERTICAL, 16.0))
+    let body = stack(details, VERTICAL, 0.0)
+    fix_height(body, 298.0)
+    fix_width(body, CELL_WIDTH)
+    let pane = with_footer(ctx, [body], body, 20.0)
+    Kit.set_insets(pane, Insets { top: 56.0, left: 20.0, bottom: 20.0, right: 20.0 })
+    std.hot.with_box_mut<State, ()>(ctx.state) { mut s =>
+        s.table = .Some(table)
+        s.details = details.clone()
+    }
+
+    let split = Kit.new(Kit.split_class())
+    let side = Kit.sidebar_item(Kit.split_item_class(), view_controller(scroll))
+    Kit.set_can_collapse(side, false)
+    Kit.set_min_thickness(side, 230.0)
+    Kit.set_max_thickness(side, 230.0)
+    Kit.add_split_item(split, side)
+    Kit.add_split_item(split, Kit.split_item(Kit.split_item_class(), view_controller(pane)))
+    split
+}
+
+/// Variant C: one choice per Input, with ⌘ as a second layer that also shows while ⌘ is really held.
+priv fn layers_layout(ctx: Ctx) -> Obj needs { Kit, objc.Runtime } {
+    let control = segmented(["Alone", "With ⌘ Held"], ctx.me, objc.Runtime.sel_register(c"layerChanged:"))
+    let layers: Vec<Obj> = []
+    for held in [false, true] {
+        let g = grid()
+        for row in 0..SPEED_ROW {
+            let choice = if held && row == 0 { note("Has no ⌘ choice") } else { make_cell(ctx, row, held) }
+            Kit.set_height(Kit.add_row(g, array([label(row_name(ctx, row)), choice])), 24.0)
+        }
+        layers.push(g)
+    }
+    std.hot.with_box_mut<State, ()>(ctx.state) { mut s =>
+        s.layer_control = .Some(control)
+        s.layers = layers.clone()
+    }
+    let speed = stack([label("Cursor Speed"), speed_slider()], HORIZONTAL, 16.0)
+    let top = stack([control, note("or hold ⌘")], HORIZONTAL, 10.0)
+    let line = separator(480.0)
+    let out = with_footer(ctx, [top, layers[0], layers[1], line, speed], line, 16.0)
+    fix_width(out, 520.0)
+    view_controller(out)
+}
+
+pub fn show_detail(ctx: Ctx, selected: i64) needs { Kit } {
+    let details = std.hot.with_box<State, Vec<Obj>>(ctx.state) { s => s.details.clone() }
+    for i in 0..details.len() { Kit.set_hidden(details[i], i.to_i64() != selected) }
+}
+
+pub fn show_layer(ctx: Ctx, held: bool) needs { Kit } {
+    let (control, layers) = std.hot.with_box<State, (Option<Obj>, Vec<Obj>)>(ctx.state) { s => (s.layer_control, s.layers.clone()) }
+    let .Some(c) = control else { return }
+    Kit.set_segment(c, if held { 1 } else { 0 })
+    Kit.set_hidden(layers[0], held)
+    Kit.set_hidden(layers[1], !held)
+}
+
+pub fn show_variant(ctx: Ctx, variant: i64) needs { Kit, objc.Runtime } {
+    let window = std.hot.with_box_mut<State, Option<Obj>>(ctx.state) { mut s =>
+        s.variant = variant
+        s.recording = .None
+        s.cells = []
+        s.details = []
+        s.layers = []
+        s.table = .None
+        s.layer_control = .None
+        s.window
+    }
+    let .Some(w) = window else { return }
+    let content = match variant { 0 => table_layout(ctx), 1 => sidebar_layout(ctx), _ => layers_layout(ctx) }
+    Kit.set_style(w, if variant == 1 { TITLED | CLOSABLE | FULL_SIZE_CONTENT } else { TITLED | CLOSABLE })
+    Kit.set_content(w, content)
+    Kit.set_title(w, ns("Buffy Settings"))
+    refresh(ctx)
+    let table = std.hot.with_box<State, Option<Obj>>(ctx.state) { s => s.table }
+    if table is .Some(t) { Kit.select_row(t, Kit.index_set(Kit.index_set_class(), 0), false) }
+    show_detail(ctx, 0)
+    show_layer(ctx, false)
+    let view = Kit.view(content)
+    Kit.lay_out(view)
+    Kit.set_content_size(w, if variant == 1 { objc.CgSize.new(600.0, 420.0) } else { Kit.fitting_size(view) })
+    Kit.center(w)
+    place_panel(ctx)
+}
+
+const TITLED: u64 = 1
+const CLOSABLE: u64 = 2
+const UTILITY: u64 = 16
+const FULL_SIZE_CONTENT: u64 = 0x8000
+
+priv fn place_panel(ctx: Ctx) needs { Kit } {
+    let (window, panel) = std.hot.with_box<State, (Option<Obj>, Option<Obj>)>(ctx.state) { s => (s.window, s.panel) }
+    let .Some(w) = window else { return }
+    let .Some(p) = panel else { return }
+    let above = Kit.frame(w)
+    let own = Kit.frame(p)
+    Kit.set_origin(p, objc.CgPoint.new(above.origin.x + (above.size.width - own.size.width) / 2.0, above.origin.y - own.size.height - 14.0))
+}
+
+pub fn build_windows(ctx: Ctx) -> Obj needs { Kit, objc.Runtime } {
+    let window = Kit.new(Kit.window_class())
+    Kit.set_released_when_closed(window, false)
+    Kit.set_delegate(window, ctx.me)
+
+    let switcher = segmented(VARIANTS, ctx.me, objc.Runtime.sel_register(c"variantChanged:"))
+    let status = note("Nothing changed yet")
+    fix_width(status, 420.0)
+    let panel = Kit.new(Kit.panel_class())
+    Kit.set_style(panel, TITLED | UTILITY)
+    Kit.set_released_when_closed(panel, false)
+    Kit.set_hides_on_deactivate(panel, false)
+    let controls = padded(stack([switcher, status], VERTICAL, 8.0), 12.0)
+    Kit.set_content(panel, view_controller(controls))
+    Kit.lay_out(controls)
+    Kit.set_content_size(panel, Kit.fitting_size(controls))
+    Kit.set_title(panel, ns("Prototype: pick a layout"))
+    std.hot.with_box_mut<State, ()>(ctx.state) { mut s =>
+        s.window = .Some(window)
+        s.panel = .Some(panel)
+        s.status = .Some(status)
+    }
+    show_variant(ctx, 0)
+    window
+}

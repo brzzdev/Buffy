@@ -1,0 +1,100 @@
+/// PROTOTYPE, throw away. The Bindings the window edits, with nothing about AppKit in here.
+namespace proto
+
+@derive(Copy, Eq)
+pub enum Choice {
+    SameAsAlone, Unchanged, Nothing, MiddleClick, MissionControl, SpaceLeft, SpaceRight, PlayPause, Shortcut,
+    ScrollNormal, ScrollReversed,
+}
+
+@derive(Copy, Eq)
+pub enum Kind { Click, Button, Wheel, ThumbWheel }
+
+@derive(Eq)
+pub struct Slot { choice: Choice, shortcut: str = "", lines: i64 = 5 }
+
+pub struct Row { name: str, kind: Kind, alone: Slot, held: Slot }
+
+const ACTIONS: [Choice; 8] = [.Unchanged, .Nothing, .MiddleClick, .MissionControl, .SpaceLeft, .SpaceRight, .PlayPause, .Shortcut]
+const SCROLLS: [Choice; 4] = [.Unchanged, .Nothing, .ScrollNormal, .ScrollReversed]
+
+pub fn Choice.tag(c: Choice) -> i64 {
+    match c {
+        .SameAsAlone => 0, .Unchanged => 1, .Nothing => 2, .MiddleClick => 3, .MissionControl => 4, .SpaceLeft => 5,
+        .SpaceRight => 6, .PlayPause => 7, .Shortcut => 8, .ScrollNormal => 9, .ScrollReversed => 10,
+    }
+}
+
+pub fn choices(kind: Kind, held: bool) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    if held { out.push(.SameAsAlone) }
+    match kind {
+        .Click | .Button => { for c in ACTIONS { out.push(c) } }
+        .Wheel | .ThumbWheel => { for c in SCROLLS { out.push(c) } }
+    }
+    out
+}
+
+pub fn title(c: Choice, kind: Kind) -> str {
+    match c {
+        .SameAsAlone => "Same as Alone"
+        .Unchanged => "Unchanged"
+        .Nothing => "Nothing"
+        .MiddleClick => "Middle Click"
+        .MissionControl => "Mission Control"
+        .SpaceLeft => "Move Left a Space"
+        .SpaceRight => "Move Right a Space"
+        .PlayPause => "Play/Pause"
+        .Shortcut => "Keyboard Shortcut"
+        .ScrollNormal => if kind == .ThumbWheel { "Scroll Sideways" } else { "Scroll" }
+        .ScrollReversed => if kind == .ThumbWheel { "Scroll Sideways, Reversed" } else { "Scroll, Reversed" }
+    }
+}
+
+pub fn scrolls(c: Choice) -> bool { c == .ScrollNormal || c == .ScrollReversed }
+
+pub fn describe(s: Slot, kind: Kind) -> str {
+    if s.choice == .Shortcut { return if s.shortcut.is_empty() { "waiting for keys" } else { s.shortcut.clone() } }
+    if scrolls(s.choice) { return "${title(s.choice, kind)}, ${s.lines} lines" }
+    title(s.choice, kind)
+}
+
+pub fn default_rows() -> Vec<Row> {
+    let same = Slot { choice: .SameAsAlone }
+    [
+        Row { name: "Three-Finger Click", kind: .Click, alone: Slot { choice: .MiddleClick }, held: same.clone() },
+        Row { name: "Button 4 (Back)", kind: .Button, alone: Slot { choice: .Unchanged }, held: Slot { choice: .SpaceLeft } },
+        Row { name: "Button 5 (Forward)", kind: .Button, alone: Slot { choice: .Unchanged }, held: Slot { choice: .SpaceRight } },
+        Row { name: "Button 6", kind: .Button, alone: Slot { choice: .PlayPause }, held: Slot { choice: .Shortcut, shortcut: "⌃⌥⇧⌘M" } },
+        Row { name: "Button 7", kind: .Button, alone: Slot { choice: .MissionControl }, held: same.clone() },
+        Row { name: "Button 8", kind: .Button, alone: Slot { choice: .Nothing }, held: same.clone() },
+        Row { name: "Wheel", kind: .Wheel, alone: Slot { choice: .ScrollReversed }, held: same.clone() },
+        Row { name: "Thumb Wheel", kind: .ThumbWheel, alone: Slot { choice: .Nothing }, held: Slot { choice: .ScrollNormal } },
+    ].to_vec()
+}
+
+const FLAG_SHIFT: u64 = 0x2_0000
+const FLAG_CONTROL: u64 = 0x4_0000
+const FLAG_OPTION: u64 = 0x8_0000
+pub const FLAG_COMMAND: u64 = 0x10_0000
+
+pub fn modifier_symbols(flags: u64) -> str {
+    let out = ""
+    if flags & FLAG_CONTROL != 0 { out.push("⌃") }
+    if flags & FLAG_OPTION != 0 { out.push("⌥") }
+    if flags & FLAG_SHIFT != 0 { out.push("⇧") }
+    if flags & FLAG_COMMAND != 0 { out.push("⌘") }
+    out
+}
+
+/// Keys whose character can't be shown, by virtual key code.
+pub fn key_symbol(code: u16) -> Option<str> {
+    match code {
+        36 => .Some("↩"), 48 => .Some("⇥"), 49 => .Some("Space"), 51 => .Some("⌫"), 53 => .Some("⎋"),
+        96 => .Some("F5"), 97 => .Some("F6"), 98 => .Some("F7"), 99 => .Some("F3"), 100 => .Some("F8"),
+        101 => .Some("F9"), 103 => .Some("F11"), 109 => .Some("F10"), 111 => .Some("F12"), 118 => .Some("F4"),
+        120 => .Some("F2"), 122 => .Some("F1"), 115 => .Some("↖"), 116 => .Some("⇞"), 117 => .Some("⌦"),
+        119 => .Some("↘"), 121 => .Some("⇟"), 123 => .Some("←"), 124 => .Some("→"), 125 => .Some("↓"), 126 => .Some("↑"),
+        _ => .None,
+    }
+}

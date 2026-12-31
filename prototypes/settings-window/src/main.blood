@@ -1,0 +1,329 @@
+/// PROTOTYPE, throw away. What does Buffy's settings window look like, and can Blood build it with only thin glue?
+/// The app's life: hidden until it is opened a second time, a Dock icon only while the window shows.
+namespace proto
+
+const POLICY_REGULAR: i64 = 0
+const POLICY_ACCESSORY: i64 = 1
+const EVENT_LEFT_DOWN: u64 = 1
+const EVENT_KEY_DOWN: u64 = 10
+const EVENT_FLAGS_CHANGED: u64 = 12
+const MONITORED: u64 = 0x1402
+const KEY_ESCAPE: u16 = 53
+const MODIFIERS: u64 = 0x1E_0000
+
+pub extern service Callbacks {
+    @c_symbol("proto_choice_changed") fn choice_changed() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>)>
+    @c_symbol("proto_close_settings") fn close_settings() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>)>
+    @c_symbol("proto_layer_changed") fn layer_changed() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>)>
+    @c_symbol("proto_lines_changed") fn lines_changed() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>)>
+    @c_symbol("proto_quit_clicked") fn quit_clicked() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>)>
+    @c_symbol("proto_record_clicked") fn record_clicked() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>)>
+    @c_symbol("proto_restore_clicked") fn restore_clicked() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>)>
+    @c_symbol("proto_row_selected") fn row_selected() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>)>
+    @c_symbol("proto_updates_clicked") fn updates_clicked() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>)>
+    @c_symbol("proto_variant_changed") fn variant_changed() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>)>
+    @c_symbol("proto_window_closing") fn window_closing() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>)>
+    @c_symbol("proto_window_resigned") fn window_resigned() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>)>
+    @c_symbol("proto_reopened") fn reopened() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>, bool) -> bool>
+    @c_symbol("proto_row_count") fn row_count() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> i64>
+    @c_symbol("proto_row_view") fn row_view() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>, Option<Obj>, i64) -> Obj>
+}
+
+priv fn context(me: Obj) -> Ctx needs { Kit } {
+    let state: u64 = 0
+    let _ = Kit.get_ivar(me, c"state", mut state)
+    Ctx { me, state }
+}
+
+priv fn make_controller(state: u64) -> Option<Obj> needs { Callbacks, Kit, objc.Runtime } {
+    let .Some(cls) = Kit.class_pair(Kit.object_class(), c"BuffyController", 0) else { return .None }
+    let _ = Kit.add_ivar(cls, c"state", 8, 3, c"^v")
+    let actions = [
+        (c"choiceChanged:", Callbacks.choice_changed()),
+        (c"closeSettings:", Callbacks.close_settings()),
+        (c"layerChanged:", Callbacks.layer_changed()),
+        (c"linesChanged:", Callbacks.lines_changed()),
+        (c"quitClicked:", Callbacks.quit_clicked()),
+        (c"recordClicked:", Callbacks.record_clicked()),
+        (c"restoreClicked:", Callbacks.restore_clicked()),
+        (c"tableViewSelectionDidChange:", Callbacks.row_selected()),
+        (c"updatesClicked:", Callbacks.updates_clicked()),
+        (c"variantChanged:", Callbacks.variant_changed()),
+        (c"windowDidResignKey:", Callbacks.window_resigned()),
+        (c"windowWillClose:", Callbacks.window_closing()),
+    ]
+    for (name, imp) in actions { let _ = Kit.add_method(cls, objc.Runtime.sel_register(name), imp.raw(), c"v@:@") }
+    let _ = Kit.add_method(cls, objc.Runtime.sel_register(c"applicationShouldHandleReopen:hasVisibleWindows:"), Callbacks.reopened().raw(), c"B@:@B")
+    let _ = Kit.add_method(cls, objc.Runtime.sel_register(c"numberOfRowsInTableView:"), Callbacks.row_count().raw(), c"q@:@")
+    let _ = Kit.add_method(cls, objc.Runtime.sel_register(c"tableView:viewForTableColumn:row:"), Callbacks.row_view().raw(), c"@@:@@q")
+    Kit.register_class(cls)
+    let me = Kit.new(cls)
+    let _ = Kit.set_ivar(me, c"state", state)
+    .Some(me)
+}
+
+priv fn main_menu(ctx: Ctx) -> Obj needs { Kit, objc.Runtime } {
+    let app = Kit.shared_application(Kit.application_class())
+    let items = Kit.new(Kit.menu_class())
+    Kit.add_item(items, menu_item("About Buffy", "", app, objc.Runtime.sel_register(c"orderFrontStandardAboutPanel:")))
+    Kit.add_item(items, menu_item("Check for Updates…", "", ctx.me, objc.Runtime.sel_register(c"updatesClicked:")))
+    Kit.add_item(items, Kit.separator_item(Kit.menu_item_class()))
+    Kit.add_item(items, menu_item("Close Settings", "q", ctx.me, objc.Runtime.sel_register(c"closeSettings:")))
+    Kit.add_item(items, menu_item("Quit Buffy", "", ctx.me, objc.Runtime.sel_register(c"quitClicked:")))
+    let app_item = Kit.new(Kit.menu_item_class())
+    Kit.set_submenu(app_item, items)
+
+    let window_items = Kit.new(Kit.menu_class())
+    Kit.set_title(window_items, ns("Window"))
+    Kit.add_item(window_items, menu_item("Close", "w", ctx.me, objc.Runtime.sel_register(c"closeSettings:")))
+    let window_item = Kit.new(Kit.menu_item_class())
+    Kit.set_submenu(window_item, window_items)
+
+    let bar = Kit.new(Kit.menu_class())
+    Kit.add_item(bar, app_item)
+    Kit.add_item(bar, window_item)
+    bar
+}
+
+priv fn open_settings(ctx: Ctx) needs { Kit, objc.Runtime, std.sys.Stdio } {
+    let window = std.hot.with_box<State, Option<Obj>>(ctx.state) { s => s.window }
+    let w = match window { .Some(w) => w, .None => build_windows(ctx) }
+    let app = Kit.shared_application(Kit.application_class())
+    let _ = Kit.set_policy(app, POLICY_REGULAR)
+    Kit.show(w, .None)
+    let panel = std.hot.with_box<State, Option<Obj>>(ctx.state) { s => s.panel }
+    if panel is .Some(p) { Kit.add_child(w, p, 1) }
+    Kit.activate(app)
+    std.sys.Stdio.eprintln("window shown")
+}
+
+@c_fn("proto_reopened")
+pub fn on_reopen(this: Obj, sel: objc.ObjcSel, app: Option<Obj>, visible: bool) -> bool {
+    provide { Kit, objc.Runtime, std.sys.SystemStdio } { open_settings(context(this)) }
+    false
+}
+
+@c_fn("proto_window_closing")
+pub fn on_window_closing(this: Obj, sel: objc.ObjcSel, sender: Option<Obj>) {
+    provide { Kit, objc.Runtime, std.sys.SystemStdio } {
+        let ctx = context(this)
+        cancel_recording(ctx)
+        let panel = std.hot.with_box<State, Option<Obj>>(ctx.state) { s => s.panel }
+        if panel is .Some(p) { Kit.close(p) }
+        let app = Kit.shared_application(Kit.application_class())
+        let _ = Kit.set_policy(app, POLICY_ACCESSORY)
+        Kit.hide(app, .None)
+        std.sys.Stdio.eprintln("window closed")
+    }
+}
+
+@c_fn("proto_window_resigned")
+pub fn on_window_resigned(this: Obj, sel: objc.ObjcSel, sender: Option<Obj>) {
+    provide { Kit, objc.Runtime } { cancel_recording(context(this)) }
+}
+
+@c_fn("proto_close_settings")
+pub fn on_close_settings(this: Obj, sel: objc.ObjcSel, sender: Option<Obj>) {
+    provide { Kit } {
+        let window = std.hot.with_box<State, Option<Obj>>(context(this).state) { s => s.window }
+        if window is .Some(w) { Kit.close(w) }
+    }
+}
+
+@c_fn("proto_quit_clicked")
+pub fn on_quit_clicked(this: Obj, sel: objc.ObjcSel, sender: Option<Obj>) {
+    provide { Kit, std.sys.SystemStdio } {
+        std.sys.Stdio.eprintln("quitting")
+        Kit.terminate(Kit.shared_application(Kit.application_class()), .None)
+    }
+}
+
+@c_fn("proto_updates_clicked")
+pub fn on_updates_clicked(this: Obj, sel: objc.ObjcSel, sender: Option<Obj>) {
+    provide { Kit, std.sys.SystemStdio } { say(context(this), "Check for Updates… would ask Sparkle") }
+}
+
+@c_fn("proto_restore_clicked")
+pub fn on_restore_clicked(this: Obj, sel: objc.ObjcSel, sender: Option<Obj>) {
+    provide { Kit, objc.Runtime, std.sys.SystemStdio } {
+        let ctx = context(this)
+        std.hot.with_box_mut<State, ()>(ctx.state) { mut s =>
+            s.recording = .None
+            s.rows = default_rows()
+        }
+        refresh(ctx)
+        say(ctx, "Default Bindings restored")
+    }
+}
+
+@c_fn("proto_variant_changed")
+pub fn on_variant_changed(this: Obj, sel: objc.ObjcSel, sender: Option<Obj>) {
+    let .Some(control) = sender else { return }
+    provide { Kit, objc.Runtime } { show_variant(context(this), Kit.segment(control)) }
+}
+
+@c_fn("proto_layer_changed")
+pub fn on_layer_changed(this: Obj, sel: objc.ObjcSel, sender: Option<Obj>) {
+    let .Some(control) = sender else { return }
+    provide { Kit } { show_layer(context(this), Kit.segment(control) == 1) }
+}
+
+@c_fn("proto_choice_changed")
+pub fn on_choice_changed(this: Obj, sel: objc.ObjcSel, sender: Option<Obj>) {
+    let .Some(popup) = sender else { return }
+    provide { Kit, objc.Runtime, std.sys.SystemStdio } {
+        let ctx = context(this)
+        let (row, held) = split_tag(Kit.tag(popup))
+        let picked = Kit.selected_tag(popup)
+        std.hot.with_box_mut<State, ()>(ctx.state) { mut s =>
+            s.recording = .None
+            let kind = s.rows[row].kind
+            for c in choices(kind, held) {
+                if c.tag() != picked { continue }
+                let slot = if held { s.rows[row].held.clone() } else { s.rows[row].alone.clone() }
+                if c == .Shortcut && slot.shortcut.is_empty() { s.recording = .Some(Recording { row, held, previous: slot.clone() }) }
+                set_slot(mut s, row, held, Slot { choice: c, ..slot })
+            }
+        }
+        refresh(ctx)
+        report(ctx, row, held)
+    }
+}
+
+@c_fn("proto_lines_changed")
+pub fn on_lines_changed(this: Obj, sel: objc.ObjcSel, sender: Option<Obj>) {
+    let .Some(stepper) = sender else { return }
+    provide { Kit, objc.Runtime, std.sys.SystemStdio } {
+        let ctx = context(this)
+        let (row, held) = split_tag(Kit.tag(stepper))
+        let lines = Kit.integer(stepper)
+        std.hot.with_box_mut<State, ()>(ctx.state) { mut s =>
+            if held { s.rows[row].held.lines = lines } else { s.rows[row].alone.lines = lines }
+        }
+        refresh(ctx)
+        report(ctx, row, held)
+    }
+}
+
+@c_fn("proto_record_clicked")
+pub fn on_record_clicked(this: Obj, sel: objc.ObjcSel, sender: Option<Obj>) {
+    let .Some(button) = sender else { return }
+    provide { Kit, objc.Runtime } {
+        let ctx = context(this)
+        let (row, held) = split_tag(Kit.tag(button))
+        std.hot.with_box_mut<State, ()>(ctx.state) { mut s =>
+            let previous = if held { s.rows[row].held.clone() } else { s.rows[row].alone.clone() }
+            s.recording = .Some(Recording { row, held, previous })
+        }
+        refresh(ctx)
+    }
+}
+
+@c_fn("proto_row_count")
+pub fn on_row_count(this: Obj, sel: objc.ObjcSel, table: Option<Obj>) -> i64 { SPEED_ROW.to_i64() + 1 }
+
+@c_fn("proto_row_view")
+pub fn on_row_view(this: Obj, sel: objc.ObjcSel, table: Option<Obj>, column: Option<Obj>, row: i64) -> Obj {
+    provide { Kit } {
+        let ctx = context(this)
+        if row == SPEED_ROW.to_i64() { return stack([label("Cursor Speed")], VERTICAL, 1.0) }
+        let (name, about) = std.hot.with_box<State, (str, str)>(ctx.state) { s =>
+            let r = s.rows[row.to_u64()]
+            let alone = describe(r.alone, r.kind)
+            let about = if r.held.choice == .SameAsAlone { alone } else { "$alone · ⌘ ${describe(r.held, r.kind)}" }
+            (r.name.clone(), about)
+        }
+        stack([label(name), note(about)], VERTICAL, 1.0)
+    }
+}
+
+@c_fn("proto_row_selected")
+pub fn on_row_selected(this: Obj, sel: objc.ObjcSel, sender: Option<Obj>) {
+    provide { Kit } {
+        let ctx = context(this)
+        let table = std.hot.with_box<State, Option<Obj>>(ctx.state) { s => s.table }
+        let .Some(t) = table else { return }
+        let selected = Kit.selected_row(t)
+        if selected >= 0 { show_detail(ctx, selected) }
+    }
+}
+
+priv fn split_tag(tag: i64) -> (u64, bool) { ((tag / 2).to_u64(), tag % 2 == 1) }
+
+priv fn set_slot(mut s: State, row: u64, held: bool, move slot: Slot) {
+    if held { s.rows[row].held = slot } else { s.rows[row].alone = slot }
+}
+
+priv fn report(ctx: Ctx, row: u64, held: bool) needs { Kit, std.sys.Stdio } {
+    let line = std.hot.with_box<State, str>(ctx.state) { s =>
+        let r = s.rows[row]
+        let now = describe(if held { r.held } else { r.alone }, r.kind)
+        "${r.name}${if held { " with ⌘ held" } else { "" }}: $now"
+    }
+    say(ctx, line)
+}
+
+priv fn cancel_recording(ctx: Ctx) needs { Kit, objc.Runtime } {
+    let cancelled = std.hot.with_box_mut<State, bool>(ctx.state) { mut s =>
+        let taken = std.mem.take(mut s.recording)
+        match move taken {
+            .Some(r) => {
+                set_slot(mut s, r.row, r.held, r.previous.clone())
+                true
+            }
+            .None => false
+        }
+    }
+    if cancelled { refresh(ctx) }
+}
+
+/// Returning `.None` swallows the event, so ⌘Q can be recorded without closing the window.
+priv fn on_event(ctx: Ctx, event: Obj) -> Option<Obj> needs { Kit, objc.Runtime, std.sys.Stdio } {
+    let kind = Kit.event_type(event)
+    let flags = Kit.modifier_flags(event) & MODIFIERS
+    let recording = std.hot.with_box<State, Option<(u64, bool)>>(ctx.state) { s =>
+        match s.recording { .Some(r) => .Some((r.row, r.held)), .None => .None }
+    }
+    let .Some((row, held)) = recording else {
+        if kind == EVENT_FLAGS_CHANGED { show_layer(ctx, flags & FLAG_COMMAND != 0) }
+        return .Some(event)
+    }
+    if kind == EVENT_LEFT_DOWN {
+        cancel_recording(ctx)
+        return .Some(event)
+    }
+    if kind != EVENT_KEY_DOWN { return .Some(event) }
+    let code = Kit.key_code(event)
+    if code == KEY_ESCAPE && flags == 0 {
+        cancel_recording(ctx)
+        return .None
+    }
+    let key = key_symbol(code) ?? match Kit.characters(event, 0) { .Some(s) => text_of(Kit.uppercase(s)), .None => "?" }
+    std.hot.with_box_mut<State, ()>(ctx.state) { mut s =>
+        s.recording = .None
+        let lines = s.rows[row].alone.lines
+        set_slot(mut s, row, held, Slot { choice: .Shortcut, shortcut: "${modifier_symbols(flags)}$key", lines })
+    }
+    refresh(ctx)
+    report(ctx, row, held)
+    .None
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { Callbacks, Kit, objc.BlockSys, objc.DarwinAutoreleasePool, objc.DarwinBlockRuntime, objc.Runtime } {
+        let state = std.hot.box_new(State.new())
+        let .Some(me) = make_controller(state) else { return 1 }
+        let ctx = Ctx { me, state }
+        let app = Kit.shared_application(Kit.application_class())
+        objc.with_autorelease_pool() {
+            Kit.set_delegate(app, me)
+            Kit.set_main_menu(app, main_menu(ctx))
+            let handler = Kit.monitor_block() { event => on_event(ctx, event) }
+            let _ = Kit.monitor(Kit.event_class(), MONITORED, handler)
+            objc.block_release(move handler)
+        }
+        std.sys.Stdio.eprintln("running, nothing shown")
+        Kit.run(app)
+    }
+    0
+}

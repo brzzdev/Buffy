@@ -1,0 +1,256 @@
+/// PROTOTYPE, throw away. AppKit as Blood sees it, plus the few helpers that keep window.blood readable.
+namespace proto
+
+/// Any Objective-C object. The prototype never releases one: every object here lives as long as the app.
+@derive(Copy)
+@repr(transparent) pub struct Obj { priv raw: u64 }
+
+@derive(Copy)
+@repr(C) pub struct Insets { top: f64, left: f64, bottom: f64, right: f64 }
+
+pub extern service Kit {
+    @objc_class("NSApplication") fn application_class() -> objc.ObjcClass
+    @objc_class("NSBox") fn box_class() -> objc.ObjcClass
+    @objc_class("NSButton") fn button_class() -> objc.ObjcClass
+    @objc_class("NSColor") fn color_class() -> objc.ObjcClass
+    @objc_class("NSEvent") fn event_class() -> objc.ObjcClass
+    @objc_class("NSFont") fn font_class() -> objc.ObjcClass
+    @objc_class("NSGridView") fn grid_class() -> objc.ObjcClass
+    @objc_class("NSMenu") fn menu_class() -> objc.ObjcClass
+    @objc_class("NSMenuItem") fn menu_item_class() -> objc.ObjcClass
+    @objc_class("NSMutableArray") fn array_class() -> objc.ObjcClass
+    @objc_class("NSObject") fn object_class() -> objc.ObjcClass
+    @objc_class("NSPanel") fn panel_class() -> objc.ObjcClass
+    @objc_class("NSPopUpButton") fn popup_class() -> objc.ObjcClass
+    @objc_class("NSSegmentedControl") fn segmented_class() -> objc.ObjcClass
+    @objc_class("NSSlider") fn slider_class() -> objc.ObjcClass
+    @objc_class("NSSplitViewController") fn split_class() -> objc.ObjcClass
+    @objc_class("NSSplitViewItem") fn split_item_class() -> objc.ObjcClass
+    @objc_class("NSScrollView") fn scroll_class() -> objc.ObjcClass
+    @objc_class("NSStackView") fn stack_class() -> objc.ObjcClass
+    @objc_class("NSStepper") fn stepper_class() -> objc.ObjcClass
+    @objc_class("NSString") fn string_class() -> objc.ObjcClass
+    @objc_class("NSTableColumn") fn column_class() -> objc.ObjcClass
+    @objc_class("NSTableView") fn table_class() -> objc.ObjcClass
+    @objc_class("NSTextField") fn text_class() -> objc.ObjcClass
+    @objc_class("NSViewController") fn view_controller_class() -> objc.ObjcClass
+    @objc_class("NSWindow") fn window_class() -> objc.ObjcClass
+    @objc_class("NSIndexSet") fn index_set_class() -> objc.ObjcClass
+
+    @objc("new") fn new(cls: objc.ObjcClass) -> Obj
+    @objc("stringWithUTF8String:") fn string(cls: objc.ObjcClass, text: std.ffi.CStr) -> Obj
+    @objc("UTF8String") fn utf8(s: Obj) -> std.ffi.CStr
+    @objc("addObject:") fn add_object(array: Obj, item: Obj)
+
+    @objc("sharedApplication") fn shared_application(cls: objc.ObjcClass) -> Obj
+    @objc("run") fn run(app: Obj)
+    @objc("activate") fn activate(app: Obj)
+    @objc("hide:") fn hide(app: Obj, sender: Option<Obj>)
+    @objc("terminate:") fn terminate(app: Obj, sender: Option<Obj>)
+    @objc("setActivationPolicy:") fn set_policy(app: Obj, policy: i64) -> bool
+    @objc("setDelegate:") fn set_delegate(o: Obj, delegate: Obj)
+    @objc("setMainMenu:") fn set_main_menu(app: Obj, menu: Obj)
+
+    @objc("setStyleMask:") fn set_style(window: Obj, mask: u64)
+    @objc("setTitle:") fn set_title(o: Obj, title: Obj)
+    @objc("setReleasedWhenClosed:") fn set_released_when_closed(window: Obj, yes: bool)
+    @objc("setHidesOnDeactivate:") fn set_hides_on_deactivate(window: Obj, yes: bool)
+    @objc("setContentViewController:") fn set_content(window: Obj, controller: Obj)
+    @objc("setContentSize:") fn set_content_size(window: Obj, move size: objc.CgSize)
+    @objc("setFrameOrigin:") fn set_origin(window: Obj, move origin: objc.CgPoint)
+    @objc("frame") fn frame(o: Obj) -> objc.CgRect
+    @objc("center") fn center(window: Obj)
+    @objc("close") fn close(window: Obj)
+    @objc("isVisible") fn is_visible(window: Obj) -> bool
+    @objc("makeKeyAndOrderFront:") fn show(window: Obj, sender: Option<Obj>)
+    @objc("addChildWindow:ordered:") fn add_child(window: Obj, child: Obj, place: i64)
+    @objc("setView:") fn set_view(controller: Obj, view: Obj)
+    @objc("sidebarWithViewController:") fn sidebar_item(cls: objc.ObjcClass, controller: Obj) -> Obj
+    @objc("splitViewItemWithViewController:") fn split_item(cls: objc.ObjcClass, controller: Obj) -> Obj
+    @objc("setCanCollapse:") fn set_can_collapse(item: Obj, yes: bool)
+    @objc("setMinimumThickness:") fn set_min_thickness(item: Obj, points: f64)
+    @objc("setMaximumThickness:") fn set_max_thickness(item: Obj, points: f64)
+    @objc("addSplitViewItem:") fn add_split_item(controller: Obj, item: Obj)
+
+    @objc("addItem:") fn add_item(menu: Obj, item: Obj)
+    @objc("setSubmenu:") fn set_submenu(item: Obj, menu: Obj)
+    @objc("setAction:") fn set_action(o: Obj, action: objc.ObjcSel)
+    @objc("setTarget:") fn set_target(o: Obj, target: Obj)
+    @objc("setKeyEquivalent:") fn set_key(item: Obj, key: Obj)
+    @objc("separatorItem") fn separator_item(cls: objc.ObjcClass) -> Obj
+
+    @objc("stackViewWithViews:") fn stack(cls: objc.ObjcClass, views: Obj) -> Obj
+    @objc("setOrientation:") fn set_orientation(stack: Obj, orientation: i64)
+    @objc("setAlignment:") fn set_alignment(o: Obj, alignment: i64)
+    @objc("setSpacing:") fn set_spacing(stack: Obj, points: f64)
+    @objc("setEdgeInsets:") fn set_insets(stack: Obj, move insets: Insets)
+    @objc("setCustomSpacing:afterView:") fn set_spacing_after(stack: Obj, points: f64, view: Obj)
+    @objc("addRowWithViews:") fn add_row(grid: Obj, views: Obj) -> Obj
+    @objc("columnAtIndex:") fn column(grid: Obj, index: i64) -> Obj
+    @objc("setXPlacement:") fn set_x_placement(column: Obj, placement: i64)
+    @objc("setRowSpacing:") fn set_row_spacing(grid: Obj, points: f64)
+    @objc("setColumnSpacing:") fn set_column_spacing(grid: Obj, points: f64)
+    @objc("setRowAlignment:") fn set_row_alignment(grid: Obj, alignment: i64)
+    @objc("setHeight:") fn set_height(row: Obj, points: f64)
+    @objc("setTopPadding:") fn set_top_padding(row: Obj, points: f64)
+    @objc("widthAnchor") fn width_anchor(view: Obj) -> Obj
+    @objc("heightAnchor") fn height_anchor(view: Obj) -> Obj
+    @objc("constraintEqualToConstant:") fn equal_to(anchor: Obj, points: f64) -> Obj
+    @objc("constraintEqualToAnchor:") fn equal_to_anchor(anchor: Obj, other: Obj) -> Obj
+    @objc("fittingSize") fn fitting_size(view: Obj) -> objc.CgSize
+    @objc("layoutSubtreeIfNeeded") fn lay_out(view: Obj)
+    @objc("setDistribution:") fn set_distribution(stack: Obj, distribution: i64)
+    @objc("view") fn view(controller: Obj) -> Obj
+    @objc("setActive:") fn set_active(constraint: Obj, yes: bool)
+    @objc("setHidden:") fn set_hidden(view: Obj, yes: bool)
+    @objc("setAccessibilityLabel:") fn set_ax_label(view: Obj, label: Obj)
+
+    @objc("labelWithString:") fn label(cls: objc.ObjcClass, text: Obj) -> Obj
+    @objc("setStringValue:") fn set_text(field: Obj, text: Obj)
+    @objc("setTextColor:") fn set_text_color(field: Obj, color: Obj)
+    @objc("setFont:") fn set_font(field: Obj, font: Obj)
+    @objc("secondaryLabelColor") fn secondary_color(cls: objc.ObjcClass) -> Obj
+    @objc("boldSystemFontOfSize:") fn bold_font(cls: objc.ObjcClass, size: f64) -> Obj
+    @objc("systemFontOfSize:") fn font(cls: objc.ObjcClass, size: f64) -> Obj
+    @objc("buttonWithTitle:target:action:") fn button(cls: objc.ObjcClass, title: Obj, target: Obj, action: objc.ObjcSel) -> Obj
+    @objc("setEnabled:") fn set_enabled(control: Obj, yes: bool)
+    @objc("setTag:") fn set_tag(o: Obj, tag: i64)
+    @objc("tag") fn tag(o: Obj) -> i64
+    @objc("menu") fn menu(popup: Obj) -> Obj
+    @objc("addItemWithTitle:") fn add_popup_item(popup: Obj, title: Obj)
+    @objc("lastItem") fn last_item(popup: Obj) -> Obj
+    @objc("selectItemWithTag:") fn select_tag(popup: Obj, tag: i64) -> bool
+    @objc("selectedTag") fn selected_tag(popup: Obj) -> i64
+    @objc("setMinValue:") fn set_min(o: Obj, value: f64)
+    @objc("setMaxValue:") fn set_max(o: Obj, value: f64)
+    @objc("setIntegerValue:") fn set_integer(o: Obj, value: i64)
+    @objc("integerValue") fn integer(o: Obj) -> i64
+    @objc("setBoxType:") fn set_box_type(view: Obj, kind: u64)
+    @objc("setSegmentCount:") fn set_segment_count(control: Obj, count: i64)
+    @objc("setLabel:forSegment:") fn set_segment_label(control: Obj, label: Obj, index: i64)
+    @objc("setSelectedSegment:") fn set_segment(control: Obj, index: i64)
+    @objc("selectedSegment") fn segment(control: Obj) -> i64
+
+    @objc("addTableColumn:") fn add_column(table: Obj, column: Obj)
+    @objc("setHeaderView:") fn set_header(table: Obj, view: Option<Obj>)
+    @objc("setStyle:") fn set_table_style(table: Obj, style: i64)
+    @objc("setRowHeight:") fn set_row_height(table: Obj, points: f64)
+    @objc("setDataSource:") fn set_data_source(table: Obj, source: Obj)
+    @objc("setDocumentView:") fn set_document(scroll: Obj, view: Obj)
+    @objc("setDrawsBackground:") fn set_draws_background(view: Obj, yes: bool)
+    @objc("reloadData") fn reload(table: Obj)
+    @objc("indexSetWithIndex:") fn index_set(cls: objc.ObjcClass, index: u64) -> Obj
+    @objc("selectRowIndexes:byExtendingSelection:") fn select_row(table: Obj, rows: Obj, extending: bool)
+    @objc("selectedRow") fn selected_row(table: Obj) -> i64
+
+    @objc("addLocalMonitorForEventsMatchingMask:handler:") fn monitor(cls: objc.ObjcClass, mask: u64, handler: objc.ObjcBlock<fn(Obj) -> Option<Obj>>) -> Option<Obj>
+    @objc_block("repeatable") fn monitor_block(handler: Obj -> Option<Obj>) -> objc.ObjcBlock<fn(Obj) -> Option<Obj>>
+    @objc("type") fn event_type(event: Obj) -> u64
+    @objc("keyCode") fn key_code(event: Obj) -> u16
+    @objc("modifierFlags") fn modifier_flags(event: Obj) -> u64
+    @objc("charactersByApplyingModifiers:") fn characters(event: Obj, flags: u64) -> Option<Obj>
+    @objc("uppercaseString") fn uppercase(s: Obj) -> Obj
+
+    fn class_pair(parent: objc.ObjcClass, name: std.ffi.CStr, extra: u64) -> Option<objc.ObjcClass> = "objc_allocateClassPair"
+    fn register_class(cls: objc.ObjcClass) = "objc_registerClassPair"
+    fn add_ivar(cls: objc.ObjcClass, name: std.ffi.CStr, size: u64, log2_align: u8, types: std.ffi.CStr) -> bool = "class_addIvar"
+    fn add_method(cls: objc.ObjcClass, sel: objc.ObjcSel, imp: u64, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn set_ivar(o: Obj, name: std.ffi.CStr, value: u64) -> u64 = "object_setInstanceVariable"
+    fn get_ivar(o: Obj, name: std.ffi.CStr, mut value: u64) -> u64 = "object_getInstanceVariable"
+}
+
+pub const HORIZONTAL: i64 = 0
+pub const VERTICAL: i64 = 1
+pub const ALIGN_LEADING: i64 = 5
+pub const ALIGN_CENTER_Y: i64 = 10
+const PLACE_TRAILING: i64 = 3
+const ROW_FIRST_BASELINE: i64 = 2
+
+pub fn ns(text: str) -> Obj needs { Kit } {
+    provide { std.mem.Arena } {
+        let raw = try { std.ffi.CStr.from_str(text)? } catch { std.Malformed { .. } => c"?" }
+        Kit.string(Kit.string_class(), raw)
+    }
+}
+
+pub fn array(items: [Obj]) -> Obj needs { Kit } {
+    let out = Kit.new(Kit.array_class())
+    for item in items { Kit.add_object(out, item) }
+    out
+}
+
+pub fn stack(items: [Obj], orientation: i64, spacing: f64) -> Obj needs { Kit } {
+    let out = Kit.stack(Kit.stack_class(), array(items))
+    Kit.set_orientation(out, orientation)
+    Kit.set_alignment(out, if orientation == VERTICAL { ALIGN_LEADING } else { ALIGN_CENTER_Y })
+    Kit.set_spacing(out, spacing)
+    out
+}
+
+pub fn padded(view: Obj, points: f64) -> Obj needs { Kit } {
+    Kit.set_insets(view, Insets { top: points, left: points, bottom: points, right: points })
+    view
+}
+
+pub fn label(text: str) -> Obj needs { Kit } { Kit.label(Kit.text_class(), ns(text)) }
+
+pub fn heading(text: str) -> Obj needs { Kit } {
+    let out = label(text)
+    Kit.set_font(out, Kit.bold_font(Kit.font_class(), 13.0))
+    out
+}
+
+pub fn note(text: str) -> Obj needs { Kit } {
+    let out = label(text)
+    Kit.set_font(out, Kit.font(Kit.font_class(), 11.0))
+    Kit.set_text_color(out, Kit.secondary_color(Kit.color_class()))
+    out
+}
+
+pub fn separator(width: f64) -> Obj needs { Kit } {
+    let out = Kit.new(Kit.box_class())
+    Kit.set_box_type(out, 2)
+    fix_width(out, width)
+    out
+}
+
+pub fn fix_width(view: Obj, points: f64) needs { Kit } { Kit.set_active(Kit.equal_to(Kit.width_anchor(view), points), true) }
+pub fn fix_height(view: Obj, points: f64) needs { Kit } { Kit.set_active(Kit.equal_to(Kit.height_anchor(view), points), true) }
+
+pub fn view_controller(view: Obj) -> Obj needs { Kit } {
+    let out = Kit.new(Kit.view_controller_class())
+    Kit.set_view(out, view)
+    out
+}
+
+pub fn segmented(labels: [str], tell: Obj, action: objc.ObjcSel) -> Obj needs { Kit } {
+    let out = Kit.new(Kit.segmented_class())
+    Kit.set_segment_count(out, labels.len().to_i64())
+    for i in 0..labels.len() { Kit.set_segment_label(out, ns(labels[i]), i.to_i64()) }
+    Kit.set_segment(out, 0)
+    Kit.set_target(out, tell)
+    Kit.set_action(out, action)
+    out
+}
+
+/// Rows start at their first baseline, with the first column against the second as macOS settings do.
+pub fn grid() -> Obj needs { Kit } {
+    let out = Kit.new(Kit.grid_class())
+    Kit.set_row_spacing(out, 10.0)
+    Kit.set_column_spacing(out, 16.0)
+    Kit.set_row_alignment(out, ROW_FIRST_BASELINE)
+    out
+}
+
+pub fn trail_first_column(grid: Obj) needs { Kit } { Kit.set_x_placement(Kit.column(grid, 0), PLACE_TRAILING) }
+
+pub fn menu_item(text: str, key: str, tell: Obj, action: objc.ObjcSel) -> Obj needs { Kit } {
+    let out = Kit.new(Kit.menu_item_class())
+    Kit.set_title(out, ns(text))
+    Kit.set_key(out, ns(key))
+    Kit.set_target(out, tell)
+    Kit.set_action(out, action)
+    out
+}
+
+pub fn text_of(s: Obj) -> str needs { Kit } { try { Kit.utf8(s).to_str()? } catch { std.Malformed { .. } => "?" } }
