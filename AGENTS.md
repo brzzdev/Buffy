@@ -1,4 +1,4 @@
-# Buffy
+# SimpleScroll
 
 ## Agent skills
 
