@@ -21,7 +21,7 @@ The **Bindings** Buffy starts with, before anyone changes one.
 _Avoid_: Starting Bindings, presets
 
 **Three-Finger Click**:
-The **Input** of physically pressing a trackpad with three fingers down. A tap is not a click.
+The **Input** of physically pressing a trackpad with three or more fingers down, not counting resting ones. A tap is not a click.
 _Avoid_: Three-finger press
 
 **Middle Click**:
